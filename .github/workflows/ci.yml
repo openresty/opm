@@ -1,0 +1,63 @@
+name: Build and test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Perl CLI
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install LuaJIT
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends luajit
+
+      - name: Check Perl syntax
+        run: |
+          perl -c bin/opm
+          perl bin/opm --version
+
+      - name: Build and clean a local package
+        run: |
+          opm="$PWD/bin/opm"
+          fixture=$(mktemp -d)
+          cd "$fixture"
+          mkdir -p lib
+          cat > dist.ini <<'INI'
+          name=lua-opm-ci
+          abstract=Local package for the OPM smoke test
+          author=OpenResty
+          is_original=yes
+          license=2bsd
+          lib_dir=lib
+          doc_dir=lib
+          repo_link=https://github.com/openresty/lua-opm-ci
+          main_module=lib/opm_ci.lua
+          INI
+          cat > lib/opm_ci.lua <<'LUA'
+          return { _VERSION = "0.1.0" }
+          LUA
+          printf '# OPM CI fixture\n' > README.md
+          (set -o noclobber; printf 'github_account=openresty\n' > "$HOME/.opmrc")
+
+          perl "$opm" build
+          tar -tzf lua-opm-ci-0.1.0.tar.gz > files.txt
+          grep -Fx 'lua-opm-ci-0.1.0/lib/opm_ci.lua' files.txt
+          tar -xOzf lua-opm-ci-0.1.0.tar.gz lua-opm-ci-0.1.0/lib/opm_ci.lua | cmp - lib/opm_ci.lua
+          perl "$opm" clean dist
+          test ! -e lua-opm-ci-0.1.0.tar.gz
+          test ! -e lua-opm-ci-0.1.0
